@@ -11,6 +11,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
+import hashlib
 
 from PIL import Image
 from PySide6.QtCore import QThread, Signal
@@ -284,6 +285,48 @@ class PracownikTestowania(QThread):
             )
 
         # METRYKI KLASYFIKACJI
+
+        # Utworzenie identyfikatora zbioru testowego
+        podpis_testu = hashlib.sha256()
+
+        # Uwzględnienie klas, ścieżek i zawartości obrazów
+        for plik, klasa in obrazy:
+
+            podpis_testu.update(
+                klasa.encode("utf-8")
+            )
+
+            podpis_testu.update(
+                plik.relative_to(katalog_test)
+                .as_posix()
+                .encode("utf-8")
+            )
+
+            # Odczyt obrazu partiami
+            with plik.open("rb") as plik_binarny:
+                for fragment in iter(
+                        lambda: plik_binarny.read(1024 * 1024),
+                        b""
+                ):
+                    podpis_testu.update(fragment)
+
+        # Identyfikator wszystkich obrazów testowych
+        identyfikator_testu = podpis_testu.hexdigest()
+
+        # Odczyt zapisanych parametrów treningu
+        plik_treningu = (
+                self.sciezka_modelu.parent.parent
+                / "informacje_treningu.json"
+        )
+
+        informacje_treningu = None
+
+        if plik_treningu.is_file():
+            with plik_treningu.open(
+                    "r", encoding="utf-8"
+            ) as plik:
+                informacje_treningu = json.load(plik)
+
         accuracy = accuracy_score(
             rzeczywiste, przewidziane
         )
@@ -375,6 +418,8 @@ class PracownikTestowania(QThread):
         raport = {
             "zbior": self.nazwa_zbioru,
             "model": str(self.sciezka_modelu.resolve()),
+            "informacje_treningu": informacje_treningu,             # Informacje potrzebne do porównania eksperymentów
+            "identyfikator_testu": identyfikator_testu,
             "liczba_obrazow": liczba_obrazow,
             "accuracy": float(accuracy),
             "precision": precision_macro,

@@ -24,6 +24,7 @@ from moduly.testowanie_yolo import (
     PracownikTestowania,
     KATALOG_PROJEKTU
 )
+from moduly.porownanie_modeli import porownaj_modele
 
 
 class PanelWynikow(QWidget):
@@ -177,6 +178,100 @@ class PanelWynikow(QWidget):
         self.etykieta_raportu.setWordWrap(True)
         uklad.addWidget(self.etykieta_raportu)
 
+
+
+        # PORÓWNANIE WYNIKÓW MODELI
+
+        grupa_porownania = QGroupBox(
+            "Porównanie modeli YOLO"
+        )
+
+        uklad_porownania = QVBoxLayout(
+            grupa_porownania
+        )
+
+        # Opis funkcjonalności
+        opis_porownania = QLabel(
+            "Porównanie modeli przetestowanych "
+            "na tych samych obrazach."
+        )
+
+        uklad_porownania.addWidget(
+            opis_porownania
+        )
+
+        # Przycisk uruchamiający porównanie
+        self.przycisk_porownaj = QPushButton(
+            "Porównaj zapisane wyniki modeli"
+        )
+
+        self.przycisk_porownaj.clicked.connect(
+            self.porownaj_wyniki
+        )
+
+        uklad_porownania.addWidget(
+            self.przycisk_porownaj
+        )
+
+        # Tabela wyników poszczególnych modeli
+        self.tabela_porownania = QTableWidget()
+        self.tabela_porownania.setColumnCount(6)
+
+        self.tabela_porownania.setHorizontalHeaderLabels([
+            "Wariant danych",
+            "Metoda",
+            "Dokładność",
+            "Precyzja",
+            "Czułość",
+            "F1"
+        ])
+
+        # Automatyczne dopasowanie kolumn
+        self.tabela_porownania.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.Stretch
+        )
+
+        # Zablokowanie edycji tabeli
+        self.tabela_porownania.setEditTriggers(
+            QTableWidget.EditTrigger.NoEditTriggers
+        )
+
+        self.tabela_porownania.setMinimumHeight(190)
+
+        uklad_porownania.addWidget(
+            self.tabela_porownania
+        )
+
+        # Informacja o zapisanym raporcie
+        self.etykieta_porownania = QLabel(
+            "Brak wygenerowanego porównania."
+        )
+
+        self.etykieta_porownania.setWordWrap(True)
+
+        uklad_porownania.addWidget(
+            self.etykieta_porownania
+        )
+
+        # Miejsce wyświetlania wykresu porównawczego
+        self.obraz_porownania = QLabel()
+
+        self.obraz_porownania.setAlignment(
+            Qt.AlignmentFlag.AlignCenter
+        )
+
+        uklad_porownania.addWidget(
+            self.obraz_porownania
+        )
+
+        # Dodanie całej sekcji do panelu wyników
+        uklad.addWidget(
+            grupa_porownania
+        )
+
+
+
+
         # DZIENNIK
         uklad.addWidget(
             QLabel("Dziennik testowania")
@@ -247,6 +342,109 @@ class PanelWynikow(QWidget):
             }
         """)
 
+    def porownaj_wyniki(self):
+        """Porównuje zapisane testy modeli YOLO."""
+
+        # Zablokowanie porównania w trakcie testowania
+        if self.pracownik and self.pracownik.isRunning():
+            QMessageBox.warning(
+                self,
+                "Trwa test",
+                "Zakończ testowanie przed porównaniem."
+            )
+            return
+
+        # Pobranie aktualnego zbioru danych
+        nazwa = self.pobierz_zbior()
+
+        if not nazwa:
+            QMessageBox.warning(
+                self,
+                "Brak danych",
+                "Wybierz zbiór danych."
+            )
+            return
+
+        try:
+            # Wygenerowanie raportu zbiorczego
+            wynik = porownaj_modele(nazwa)
+
+        except Exception as blad:
+            QMessageBox.warning(
+                self,
+                "Nie można porównać modeli",
+                str(blad)
+            )
+            return
+
+        # Pobranie wyników poszczególnych modeli
+        rekordy = wynik["modele"]
+
+        # Ustawienie liczby wierszy tabeli
+        self.tabela_porownania.setRowCount(
+            len(rekordy)
+        )
+
+        # Wypełnienie tabeli wynikami
+        for wiersz, rekord in enumerate(rekordy):
+
+            wartosci = [
+                rekord["wariant"],
+                rekord["metoda_augmentacji"],
+                f"{rekord['accuracy']:.2%}",
+                f"{rekord['precision']:.2%}",
+                f"{rekord['recall']:.2%}",
+                f"{rekord['f1']:.2%}"
+            ]
+
+            # Dodanie wartości do kolejnych kolumn
+            for kolumna, wartosc in enumerate(wartosci):
+                komorka = QTableWidgetItem(
+                    wartosc
+                )
+
+                # Ścieżka modelu widoczna po najechaniu
+                komorka.setToolTip(
+                    rekord["model"]
+                )
+
+                self.tabela_porownania.setItem(
+                    wiersz,
+                    kolumna,
+                    komorka
+                )
+
+        # Wyświetlenie informacji o porównaniu
+        self.etykieta_porownania.setText(
+            f"Porównano {len(rekordy)} modeli na "
+            f"{wynik['liczba_obrazow_testowych']} "
+            f"tych samych obrazach.\n"
+            f"Raport: {wynik['katalog_raportu']}"
+        )
+
+        # Wczytanie wygenerowanego wykresu
+        pixmap = QPixmap(
+            wynik["sciezka_wykresu"]
+        )
+
+        if not pixmap.isNull():
+            # Dopasowanie rozmiaru wykresu do panelu
+            skalowany = pixmap.scaled(
+                930,
+                430,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation
+            )
+
+            self.obraz_porownania.setPixmap(
+                skalowany
+            )
+
+        # Zapis informacji w dzienniku
+        self.dziennik.append(
+            "Zapisano zbiorczy raport porównania modeli."
+        )
+
     def utworz_metryke(self, uklad, nazwa):
         karta = QGroupBox(nazwa)
         karta_uklad = QVBoxLayout(karta)
@@ -271,6 +469,16 @@ class PanelWynikow(QWidget):
         self.etykieta_zbioru.setText(
             f"Aktywny zbiór: {nazwa or 'Brak'}"
         )
+
+        # Wyczyszczenie wyników poprzedniego porównania
+        self.tabela_porownania.setRowCount(0)
+
+        self.etykieta_porownania.setText(
+            "Brak wygenerowanego porównania."
+        )
+
+        self.obraz_porownania.clear()
+
 
         # Nie dopuszczamy do wyboru modelu
         # z poprzedniego zbioru po zmianie danych.

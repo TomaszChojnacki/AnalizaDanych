@@ -2,6 +2,7 @@
 from pathlib import Path
 from datetime import datetime
 from uuid import uuid4
+import json
 
 import torch
 from PySide6.QtCore import QThread, Signal
@@ -110,13 +111,88 @@ class PracownikTrenowania(QThread):
     def run(self):
         try:
             # 1. Automatyczne przygotowanie danych
+
+            # Wybór danych bazowych lub wariantu po augmentacji
             self.komunikat.emit(
                 "Sprawdzanie i przygotowywanie danych..."
             )
 
-            sciezka = przygotuj_dane(
-                self.nazwa_zbioru,
-                komunikat=self.komunikat.emit
+            # Katalog podstawowego zbioru danych
+            katalog_bazowy = (
+                    KATALOG_PROJEKTU
+                    / "dane_przetworzone"
+                    / self.nazwa_zbioru
+            ).resolve()
+
+            # Katalog zawierający warianty augmentacji
+            katalog_wariantow = (
+                    katalog_bazowy / "warianty"
+            ).resolve()
+
+            # Ścieżka wybrana przez użytkownika
+            wybrana_sciezka = self.sciezka_danych.resolve()
+
+            if wybrana_sciezka == katalog_bazowy:
+
+                # Automatyczne przygotowanie danych bazowych
+                sciezka = przygotuj_dane(
+                    self.nazwa_zbioru,
+                    komunikat=self.komunikat.emit
+                )
+
+                wariant = "Dane bazowe"
+                metoda_augmentacji = "Brak"
+                ustawienia_augmentacji = None
+
+            elif wybrana_sciezka.parent == katalog_wariantow:
+
+                # Wykorzystanie wcześniej utworzonego wariantu
+                sciezka = wybrana_sciezka
+                wariant = sciezka.name
+
+                # Odczyt raportu opisującego augmentację
+                sciezka_raportu = (
+                        KATALOG_WYNIKOW
+                        / self.nazwa_zbioru
+                        / wariant
+                        / "raport.json"
+                )
+
+                if not sciezka_raportu.is_file():
+                    raise FileNotFoundError(
+                        "Brak raportu dla wybranego wariantu augmentacji."
+                    )
+
+                with sciezka_raportu.open(
+                        "r", encoding="utf-8"
+                ) as plik:
+                    raport_augmentacji = json.load(plik)
+
+                # Sprawdzenie zgodności wariantu ze zbiorem
+                if raport_augmentacji.get("zbior") != self.nazwa_zbioru:
+                    raise ValueError(
+                        "Raport augmentacji dotyczy innego zbioru."
+                    )
+
+                metoda_augmentacji = raport_augmentacji.get(
+                    "metoda", "Nieznana"
+                )
+
+                ustawienia_augmentacji = raport_augmentacji.get(
+                    "ustawienia"
+                )
+
+            else:
+                raise ValueError(
+                    "Wybrano nieprawidłową ścieżkę danych treningowych."
+                )
+
+            # Wyświetlenie informacji w dzienniku treningu
+            self.komunikat.emit(
+                f"Wariant danych: {wariant}"
+            )
+            self.komunikat.emit(
+                f"Katalog danych: {sciezka}"
             )
 
             # 2. Kontrola gotowego zbioru
@@ -235,6 +311,37 @@ class PracownikTrenowania(QThread):
             if not najlepszy_model.is_file():
                 raise FileNotFoundError(
                     "Nie znaleziono zapisanego modelu best.pt."
+                )
+
+            # Zapis informacji o przeprowadzonym treningu
+            metadane = {
+                "zbior": self.nazwa_zbioru,
+                "wariant": wariant,
+                "metoda_augmentacji": metoda_augmentacji,
+                "ustawienia_augmentacji": ustawienia_augmentacji,
+                "katalog_danych": str(Path(sciezka).resolve()),
+                "model_poczatkowy": self.nazwa_modelu,
+                "epoki": self.epoki,
+                "rozmiar": self.rozmiar,
+                "partia": self.partia,
+                "seed": 42,
+                "model": str(najlepszy_model.resolve())
+            }
+
+            # Zapis parametrów obok wytrenowanego modelu
+            sciezka_informacji = (
+                    najlepszy_model.parent.parent
+                    / "informacje_treningu.json"
+            )
+
+            with sciezka_informacji.open(
+                    "w", encoding="utf-8"
+            ) as plik:
+                json.dump(
+                    metadane,
+                    plik,
+                    indent=4,
+                    ensure_ascii=False
                 )
 
             self.postep.emit(100)

@@ -67,6 +67,30 @@ class PanelTrenowania(QWidget):
         grupa = QGroupBox("Parametry trenowania")
         ustawienia = QVBoxLayout(grupa)
 
+        # WYBÓR WARIANTU DANYCH
+
+        wiersz_wariant = QHBoxLayout()
+        wiersz_wariant.addWidget(
+            QLabel("Dane do trenowania:")
+        )
+
+        # Lista danych bazowych i wariantów augmentacji
+        self.wybor_wariantu = QComboBox()
+        wiersz_wariant.addWidget(self.wybor_wariantu)
+
+        ustawienia.addLayout(wiersz_wariant)
+
+        # Przycisk odświeżający dostępne warianty
+        self.przycisk_odswiez = QPushButton(
+            "Odśwież warianty danych"
+        )
+
+        self.przycisk_odswiez.clicked.connect(
+            self.odswiez_warianty
+        )
+
+        ustawienia.addWidget(self.przycisk_odswiez)
+
         # WYBOR MODELU YOLO
         wiersz_model = QHBoxLayout()
         wiersz_model.addWidget(QLabel("Model YOLO:"))
@@ -202,6 +226,7 @@ class PanelTrenowania(QWidget):
         self.etykieta_zbioru.setText(
             f"Aktywny zbiór danych: {nazwa or 'Brak'}"
         )
+        self.odswiez_warianty()
 
     def rozpocznij_trenowanie(self):
         if self.pracownik is not None:
@@ -217,23 +242,18 @@ class PanelTrenowania(QWidget):
             )
             return
 
-        # Dane przygotowane mają pierwszeństwo.
-        przygotowane = (
-            KATALOG_PROJEKTU
-            / "dane_przetworzone"
-            / nazwa_zbioru
-        )
+        # Pobranie ścieżki wybranego wariantu danych
+        sciezka_wariantu = self.wybor_wariantu.currentData()
 
-        oryginalne = (
-            KATALOG_PROJEKTU
-            / "dane"
-            / nazwa_zbioru
-        )
+        if not sciezka_wariantu:
+            QMessageBox.warning(
+                self,
+                "Brak danych",
+                "Wybierz wariant danych."
+            )
+            return
 
-        if (przygotowane / "train").is_dir():
-            sciezka = przygotowane
-        else:
-            sciezka = oryginalne
+        sciezka = Path(sciezka_wariantu)
 
         self.pasek_postepu.setValue(0)
         self.dziennik.clear()
@@ -246,7 +266,7 @@ class PanelTrenowania(QWidget):
 
         self.pracownik = PracownikTrenowania(
             nazwa_zbioru=nazwa_zbioru,
-            sciezka_danych=oryginalne,
+            sciezka_danych=sciezka,
             epoki=self.epoki.value(),
             rozmiar=int(self.rozmiar.currentText()),
             partia=int(self.partia.currentText()),
@@ -273,8 +293,68 @@ class PanelTrenowania(QWidget):
         self.przycisk_start.setEnabled(False)
         self.przycisk_wczytaj.setEnabled(False)
         self.przycisk_test.setEnabled(False)
+        # Zablokowanie zmiany danych w trakcie treningu
+        self.wybor_wariantu.setEnabled(False)
+        self.przycisk_odswiez.setEnabled(False)
 
         self.pracownik.start()
+
+    def odswiez_warianty(self):
+        """Wyszukuje warianty danych dla wybranego zbioru."""
+
+        nazwa = self.pobierz_zbior()
+
+        # Zapamiętanie aktualnie wybranego wariantu
+        poprzednio = self.wybor_wariantu.currentData()
+
+        self.wybor_wariantu.clear()
+
+        if not nazwa:
+            return
+
+        # Ścieżka danych bazowych
+        katalog_bazowy = (
+                KATALOG_PROJEKTU
+                / "dane_przetworzone"
+                / nazwa
+        )
+
+        # Dodanie danych bez augmentacji
+        self.wybor_wariantu.addItem(
+            "Dane bazowe (bez augmentacji)",
+            str(katalog_bazowy)
+        )
+
+        # Wyszukanie wygenerowanych wariantów
+        katalog_wariantow = katalog_bazowy / "warianty"
+
+        if katalog_wariantow.is_dir():
+
+            for folder in sorted(
+                    katalog_wariantow.iterdir(),
+                    reverse=True
+            ):
+                if not folder.is_dir():
+                    continue
+
+                # Sprawdzenie podstawowej struktury wariantu
+                if not all(
+                        (folder / podzbior).is_dir()
+                        for podzbior in ("train", "val", "test")
+                ):
+                    continue
+
+                # Dodanie wariantu do listy
+                self.wybor_wariantu.addItem(
+                    folder.name,
+                    str(folder)
+                )
+
+        # Przywrócenie poprzedniego wyboru
+        indeks = self.wybor_wariantu.findData(poprzednio)
+
+        if indeks >= 0:
+            self.wybor_wariantu.setCurrentIndex(indeks)
 
     def przywroc_przyciski(self):
         self.przycisk_start.setEnabled(True)
@@ -282,6 +362,9 @@ class PanelTrenowania(QWidget):
         self.przycisk_test.setEnabled(
             self.model is not None
         )
+        # Ponowne odblokowanie wyboru danych
+        self.wybor_wariantu.setEnabled(True)
+        self.przycisk_odswiez.setEnabled(True)
 
     def trening_zakonczony(self, sciezka):
         self.dziennik.append(
